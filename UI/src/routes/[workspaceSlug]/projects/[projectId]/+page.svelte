@@ -19,9 +19,9 @@
 	import IssueRow from '$lib/features/issues/IssueRow.svelte';
 	import IssueListLoadMore from '$lib/features/issues/IssueListLoadMore.svelte';
 	import IssueGroupHeader from '$lib/features/issues/IssueGroupHeader.svelte';
-	import IssueDetail from '$lib/features/issues/IssueDetail.svelte';
 	import BulkActionBar from '$lib/features/issues/BulkActionBar.svelte';
 	import AddRelationDialog from '$lib/features/issues/AddRelationDialog.svelte';
+	import KanbanBoard from '$lib/features/issues/KanbanBoard.svelte';
 	import FilterBuilder from '$lib/components/shared/FilterBuilder.svelte';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import GanttChart from '$lib/features/projects/GanttChart.svelte';
@@ -55,7 +55,8 @@
 		Box,
 		Settings2,
 		CircleUser,
-		Layers
+		Layers,
+		LayoutGrid
 	} from 'lucide-svelte';
 	import SidebarToggle from '$lib/components/layout/SidebarToggle.svelte';
 
@@ -66,7 +67,7 @@
 	let loading = $state(true);
 	let statusOpen = $state(false);
 	let actionsOpen = $state(false);
-	let viewMode = $state<'list' | 'gantt'>('list');
+	let viewMode = $state<'list' | 'board' | 'gantt'>('list');
 	let issueTab = $state<'assigned' | 'all'>('assigned');
 	let filters = $state<ViewFilter>({});
 	let filterProjects = $state<Project[]>([]);
@@ -169,9 +170,11 @@
 			params.group_by = 'status';
 			params.sort = 'priority';
 			params.order = 'asc';
+			// Kanban renders every card at once (same as my-issues board).
+			if (viewMode === 'board') params.per_page = '200';
 		}
 
-		issuesState.groupBy = viewMode === 'list' ? 'status' : null;
+		issuesState.groupBy = viewMode !== 'gantt' ? 'status' : null;
 		await issuesState.load(s, params);
 	}
 
@@ -356,6 +359,13 @@
 						<List size={14} />
 					</button>
 					<button
+						onclick={() => { if (viewMode !== 'board') { viewMode = 'board'; void loadIssues(); } }}
+						class="border-l border-[var(--app-border)] px-2 py-1 {viewMode === 'board' ? 'bg-[var(--color-bg-hover)] text-[var(--color-text-primary)]' : 'text-[var(--color-text-tertiary)] hover:bg-[var(--color-bg-hover)]'}"
+						title={m['projects.board_view']()}
+					>
+						<LayoutGrid size={14} />
+					</button>
+					<button
 						onclick={() => { if (viewMode !== 'gantt') { viewMode = 'gantt'; void loadIssues(); } }}
 						class="rounded-r-md px-2 py-1 {viewMode === 'gantt' ? 'bg-[var(--color-bg-hover)] text-[var(--color-text-primary)]' : 'text-[var(--color-text-tertiary)] hover:bg-[var(--color-bg-hover)]'}"
 						title={m['projects.gantt_view']()}
@@ -485,7 +495,7 @@
 										{members}
 										{labels}
 										projects={filterProjects}
-										onclick={(i) => { lastSelectedId = i.id; issuesState.select(i); }}
+										onclick={(i) => { lastSelectedId = i.id; goto(`/${slug}/issue/${i.identifier}`); }}
 										{lastSelectedId}
 										onlastselected={(id) => lastSelectedId = id}
 										onaddrelation={handleAddRelation}
@@ -502,7 +512,7 @@
 							{members}
 							{labels}
 							projects={filterProjects}
-							onclick={(i) => { lastSelectedId = i.id; issuesState.select(i); }}
+							onclick={(i) => { lastSelectedId = i.id; goto(`/${slug}/issue/${i.identifier}`); }}
 							{lastSelectedId}
 							onlastselected={(id) => lastSelectedId = id}
 							onaddrelation={handleAddRelation}
@@ -517,6 +527,27 @@
 					onlabelcreated={(label) => (labels = [label, ...labels.filter((existing) => existing.id !== label.id)])}
 				/>
 			</div>
+		{:else if viewMode === 'board'}
+			{#if issuesState.issues.length === 0 && !issuesState.loading}
+				<div class="flex-1 overflow-y-auto">
+					<EmptyState
+						title={issueTab === 'assigned' ? m['my_issues.empty.assigned.title']() : m['projects.no_issues']()}
+						description={issueTab === 'assigned'
+							? m['my_issues.empty.assigned.description']()
+							: m['projects.no_issues_desc']()}
+					/>
+				</div>
+			{:else if !issuesState.loading}
+				<div class="flex-1 overflow-hidden">
+					<KanbanBoard
+						issuesByStatus={issuesState.issuesByStatus}
+						{slug}
+						{members}
+						{labels}
+						onissueclick={(i) => { lastSelectedId = i.id; goto(`/${slug}/issue/${i.identifier}`); }}
+					/>
+				</div>
+			{/if}
 		{:else}
 			<div class="flex-1 min-h-0 px-4 py-3">
 				{#if !issuesState.loading}
@@ -541,14 +572,6 @@
 		<Dialog.Footer><Button variant="outline" onclick={() => (developmentOpen = false)}>{m['common.cancel']()}</Button><Button onclick={saveDevelopmentSettings} disabled={developmentLoading || !developmentReady || savingDevelopment || !canManageDevelopment}>{savingDevelopment ? m['common.saving']() : m['common.save']()}</Button></Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
-
-{#if issuesState.selectedIssue}
-	<IssueDetail
-		issue={issuesState.selectedIssue}
-		{slug}
-		onclose={() => issuesState.select(null)}
-	/>
-{/if}
 
 <AddRelationDialog
 	bind:open={relationDialogOpen}

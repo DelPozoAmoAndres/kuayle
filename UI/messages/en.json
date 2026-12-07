@@ -666,6 +666,7 @@
 	"prefs.workflow_order": "Workflow order",
 	"prefs.workflow_sorting": "Workflow group sorting",
 	"prefs.workflow_sorting_desc": "Controls status group order in issue lists. Kanban keeps the workflow order.",
+	"projects.board_view": "Board view",
 	"projects.create.description": "Projects group related issues together.",
 	"projects.create.description_placeholder": "What is this project about?",
 	"projects.create.name_placeholder": "e.g. Q1 Launch",

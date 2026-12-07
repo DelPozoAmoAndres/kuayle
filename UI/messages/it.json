@@ -666,6 +666,7 @@
 	"prefs.workflow_order": "Ordine flusso di lavoro",
 	"prefs.workflow_sorting": "Ordinamento gruppi del flusso di lavoro",
 	"prefs.workflow_sorting_desc": "Controlla l'ordine dei gruppi di stato negli elenchi attività. Kanban mantiene l'ordine del flusso di lavoro.",
+	"projects.board_view": "Vista kanban",
 	"projects.create.description": "I progetti raggruppano attività correlate.",
 	"projects.create.description_placeholder": "Di cosa tratta questo progetto?",
 	"projects.create.name_placeholder": "es. Lancio Q1",

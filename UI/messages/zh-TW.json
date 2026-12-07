@@ -666,6 +666,7 @@
 	"prefs.workflow_order": "工作流順序",
 	"prefs.workflow_sorting": "工作流分組排序",
 	"prefs.workflow_sorting_desc": "控制議題列表中狀態組的順序。看板保持工作流順序。",
+	"projects.board_view": "看板檢視",
 	"projects.create.description": "專案將相關議題集中管理。",
 	"projects.create.description_placeholder": "這個專案是關於什麼的？",
 	"projects.create.name_placeholder": "例如：Q1 發布",
