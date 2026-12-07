@@ -54,7 +54,7 @@ type GiteaService struct {
 	issueRepo     repository.IssueRepo
 	statusRepo    repository.StatusRepo
 	historyRepo   repository.IssueHistoryRepo
-	projectRepo   *repository.ProjectRepository
+	projectRepo   repository.ProjectRepo
 	userRepo      repository.UserRepo
 	commentRepo   repository.CommentRepo
 	commentSvc    commentFromGiteaService
@@ -68,7 +68,7 @@ func NewGiteaService(
 	issueRepo repository.IssueRepo,
 	statusRepo repository.StatusRepo,
 	historyRepo repository.IssueHistoryRepo,
-	projectRepo *repository.ProjectRepository,
+	projectRepo repository.ProjectRepo,
 	userRepo repository.UserRepo,
 	commentRepo repository.CommentRepo,
 	encryptionKey []byte,
@@ -289,8 +289,36 @@ func (s *GiteaService) LinkRepos(ctx context.Context, workspaceID uuid.UUID, req
 		}
 		existing, _ := s.gtRepo.GetRepoByGiteaID(ctx, workspaceID, id)
 		if existing != nil {
+			// Already linked (possibly inactive after an unlink): reactivate it
+			// so its project link and issue history are kept.
+			if !existing.IsActive {
+				existing.IsActive = true
+				if err := s.gtRepo.CreateRepo(ctx, existing); err != nil {
+					log.WithError(err).WithField("repo", existing.FullName).Warn("failed to reactivate repo")
+					continue
+				}
+			}
+			// Rows linked before the repo/project link existed have no project_id.
+			if existing.ProjectID == nil && s.projectRepo != nil {
+				if project, err := s.resolveProjectForRepo(ctx, workspaceID, existing.FullName); err == nil && project != nil {
+					_ = s.gtRepo.SetRepoProject(ctx, existing.ID, project.ID)
+				}
+			}
 			continue
 		}
+
+		// Reuse the project that already tracks this repo (it survives
+		// disconnect/reconnect); create it only when it does not exist yet.
+		var project *domain.Project
+		if s.projectRepo != nil {
+			resolved, err := s.resolveProjectForRepo(ctx, workspaceID, gtRepo.FullName)
+			if err != nil {
+				log.WithError(err).WithField("repo", gtRepo.FullName).Warn("failed to resolve project for repo")
+			} else {
+				project = resolved
+			}
+		}
+
 		repo := &domain.GiteaRepoModel{
 			ID:            uuid.New(),
 			InstanceID:    inst.ID,
@@ -300,33 +328,21 @@ func (s *GiteaService) LinkRepos(ctx context.Context, workspaceID uuid.UUID, req
 			DefaultBranch: gtRepo.DefaultBranch,
 			IsActive:      true,
 		}
+		if project != nil {
+			repo.ProjectID = &project.ID
+		}
 		if err := s.gtRepo.CreateRepo(ctx, repo); err != nil {
 			log.WithError(err).WithField("repo", gtRepo.FullName).Warn("failed to link repo")
 			continue
-		}
-
-		// Auto-create a Project in Kuayle for this repo
-		if s.projectRepo != nil {
-			desc := fmt.Sprintf("Auto-created from Gitea repo %s", gtRepo.FullName)
-			project := &domain.Project{
-				ID:          uuid.New(),
-				WorkspaceID: workspaceID,
-				Name:        gtRepo.FullName,
-				Description: &desc,
-				Status:      domain.ProjectStatusPlanned,
-				SortOrder:   float64(time.Now().UnixMilli()),
-			}
-			if err := s.projectRepo.Create(ctx, project); err != nil {
-				log.WithError(err).WithField("repo", gtRepo.FullName).Warn("failed to auto-create project")
-			}
 		}
 	}
 	return nil
 }
 
-// UnlinkRepo removes a linked repo.
+// UnlinkRepo stops syncing a repo but keeps its project link (and the issues
+// already synced) so it can be re-linked later without duplicating anything.
 func (s *GiteaService) UnlinkRepo(ctx context.Context, repoID uuid.UUID) error {
-	return s.gtRepo.DeleteRepo(ctx, repoID)
+	return s.gtRepo.SetRepoActive(ctx, repoID, false)
 }
 
 // GetUserToken returns the caller's stored Gitea credentials (token included
@@ -778,15 +794,15 @@ func (s *GiteaService) processIssuesEvent(ctx context.Context, workspaceID uuid.
 	case "opened", "created":
 		return s.syncIssueFromGiteaOpen(ctx, workspaceID, inst, repo, event)
 	case "edited":
-		return s.syncIssueFromGiteaEdit(ctx, workspaceID, inst, event)
+		return s.syncIssueFromGiteaEdit(ctx, workspaceID, inst, repo, event)
 	case "closed":
-		return s.syncIssueFromGiteaClose(ctx, workspaceID, inst, event)
+		return s.syncIssueFromGiteaClose(ctx, workspaceID, inst, repo, event)
 	case "reopened":
-		return s.syncIssueFromGiteaReopen(ctx, workspaceID, inst, event)
+		return s.syncIssueFromGiteaReopen(ctx, workspaceID, inst, repo, event)
 	// Label changes make Gitea labels and Kuayle statuses equivalent in both
 	// directions: whichever status label is present becomes the issue status.
 	case "labeled", "unlabeled", "label_updated", "label_cleared", "label_changed":
-		return s.syncStatusFromGiteaLabels(ctx, workspaceID, inst, event)
+		return s.syncStatusFromGiteaLabels(ctx, workspaceID, inst, repo, event)
 	default:
 		return nil
 	}
@@ -797,9 +813,32 @@ func (s *GiteaService) processIssuesEvent(ctx context.Context, workspaceID uuid.
 // slug, case-insensitively) wins; when no status label is present the current
 // status is left untouched. The outgoing sync is then run to normalize the
 // label set (e.g. drop a stale status label the user left in place).
-func (s *GiteaService) syncStatusFromGiteaLabels(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, event giteaWebhookIssue) error {
-	issue, err := s.issueRepo.GetByGiteaIssueIndex(ctx, workspaceID, inst.ID, event.Issue.Number)
-	if err != nil || issue == nil {
+// findIssueForGiteaEvent resolves the local issue a webhook refers to. Issues
+// are scoped by repository because Gitea numbers them per repo; rows synced
+// before issues carried their repo are adopted the first time they are seen.
+func (s *GiteaService) findIssueForGiteaEvent(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, repo *domain.GiteaRepoModel, index int64) *domain.Issue {
+	if repo != nil {
+		if issue, err := s.issueRepo.GetByGiteaIssueIndex(ctx, workspaceID, repo.ID, index); err == nil && issue != nil {
+			return issue
+		}
+	}
+	legacy, err := s.issueRepo.GetByGiteaInstanceIssueIndex(ctx, workspaceID, inst.ID, index)
+	if err != nil || legacy == nil {
+		return nil
+	}
+	if repo != nil {
+		repoID := repo.ID
+		legacy.GiteaRepoID = &repoID
+		if err := s.issueRepo.Update(ctx, legacy); err != nil {
+			log.WithError(err).WithField("issue_id", legacy.ID).Warn("failed to link legacy issue to its Gitea repo")
+		}
+	}
+	return legacy
+}
+
+func (s *GiteaService) syncStatusFromGiteaLabels(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, repo *domain.GiteaRepoModel, event giteaWebhookIssue) error {
+	issue := s.findIssueForGiteaEvent(ctx, workspaceID, inst, repo, event.Issue.Number)
+	if issue == nil {
 		return nil
 	}
 
@@ -858,15 +897,13 @@ func statusForLabels(statuses []domain.WorkspaceStatus, labels []giteaWebhookLab
 }
 
 func (s *GiteaService) syncIssueFromGiteaOpen(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, repo *domain.GiteaRepoModel, event giteaWebhookIssue) error {
-	// Check if already synced
-	existing, err := s.issueRepo.GetByGiteaIssueIndex(ctx, workspaceID, inst.ID, event.Issue.Number)
-	if err != nil || existing != nil {
+	// Already synced from this repository?
+	if existing := s.findIssueForGiteaEvent(ctx, workspaceID, inst, repo, event.Issue.Number); existing != nil {
 		return nil
 	}
 
-	// Find the project linked to this Gitea repo (by name match), creating it
-	// when it does not exist yet.
-	project, err := s.findOrCreateProjectForRepo(ctx, workspaceID, repo.FullName)
+	// The project that tracks this repo (reused when it already exists).
+	project, err := s.findOrCreateProjectForRepo(ctx, workspaceID, repo)
 	if err != nil {
 		return fmt.Errorf("resolving project for gitea repo: %w", err)
 	}
@@ -902,6 +939,7 @@ func (s *GiteaService) syncIssueFromGiteaOpen(ctx context.Context, workspaceID u
 		SortOrder:       -float64(number) * 1000,
 		GiteaIssueIndex: &event.Issue.Number,
 		GiteaInstanceID: &inst.ID,
+		GiteaRepoID:     &repo.ID,
 		Triaged:         true,
 	}
 
@@ -923,12 +961,12 @@ func (s *GiteaService) syncIssueFromGiteaOpen(ctx context.Context, workspaceID u
 	})
 	s.broadcastAppRefresh(workspaceID, "issues")
 	// The issue may already carry status labels when it is opened in Gitea.
-	return s.syncStatusFromGiteaLabels(ctx, workspaceID, inst, event)
+	return s.syncStatusFromGiteaLabels(ctx, workspaceID, inst, repo, event)
 }
 
-func (s *GiteaService) syncIssueFromGiteaEdit(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, event giteaWebhookIssue) error {
-	issue, err := s.issueRepo.GetByGiteaIssueIndex(ctx, workspaceID, inst.ID, event.Issue.Number)
-	if err != nil || issue == nil {
+func (s *GiteaService) syncIssueFromGiteaEdit(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, repo *domain.GiteaRepoModel, event giteaWebhookIssue) error {
+	issue := s.findIssueForGiteaEvent(ctx, workspaceID, inst, repo, event.Issue.Number)
+	if issue == nil {
 		return nil
 	}
 
@@ -948,9 +986,9 @@ func (s *GiteaService) syncIssueFromGiteaEdit(ctx context.Context, workspaceID u
 	return nil
 }
 
-func (s *GiteaService) syncIssueFromGiteaClose(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, event giteaWebhookIssue) error {
-	issue, err := s.issueRepo.GetByGiteaIssueIndex(ctx, workspaceID, inst.ID, event.Issue.Number)
-	if err != nil || issue == nil {
+func (s *GiteaService) syncIssueFromGiteaClose(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, repo *domain.GiteaRepoModel, event giteaWebhookIssue) error {
+	issue := s.findIssueForGiteaEvent(ctx, workspaceID, inst, repo, event.Issue.Number)
+	if issue == nil {
 		return nil
 	}
 
@@ -974,9 +1012,9 @@ func (s *GiteaService) syncIssueFromGiteaClose(ctx context.Context, workspaceID 
 	return nil
 }
 
-func (s *GiteaService) syncIssueFromGiteaReopen(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, event giteaWebhookIssue) error {
-	issue, err := s.issueRepo.GetByGiteaIssueIndex(ctx, workspaceID, inst.ID, event.Issue.Number)
-	if err != nil || issue == nil {
+func (s *GiteaService) syncIssueFromGiteaReopen(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, repo *domain.GiteaRepoModel, event giteaWebhookIssue) error {
+	issue := s.findIssueForGiteaEvent(ctx, workspaceID, inst, repo, event.Issue.Number)
+	if issue == nil {
 		return nil
 	}
 
@@ -1043,8 +1081,13 @@ func (s *GiteaService) processIssueCommentEvent(ctx context.Context, workspaceID
 		return nil
 	}
 
-	issue, err := s.issueRepo.GetByGiteaIssueIndex(ctx, workspaceID, inst.ID, event.Issue.Number)
-	if err != nil || issue == nil {
+	repo, err := s.gtRepo.GetRepoByGiteaID(ctx, workspaceID, event.Repository.ID)
+	if err != nil || repo == nil {
+		return nil
+	}
+
+	issue := s.findIssueForGiteaEvent(ctx, workspaceID, inst, repo, event.Issue.Number)
+	if issue == nil {
 		return nil
 	}
 
@@ -1123,29 +1166,44 @@ func (s *GiteaService) getClientForWorkspace(ctx context.Context, workspaceID uu
 	return client, inst, nil
 }
 
-// getRepoForIssue finds the linked Gitea repo associated with an issue's workspace.
+// getRepoForIssue resolves the linked Gitea repo an issue belongs to.
+//
+// Gitea issue numbers are scoped per repository, so guessing is not safe: with
+// more than one linked repo the issue must be tied to its repo (or to a repo
+// mapped to its project). Only when the workspace has a single repo do we fall
+// back to it.
 func (s *GiteaService) getRepoForIssue(ctx context.Context, issue *domain.Issue) (*domain.GiteaRepoModel, *domain.GiteaInstance, error) {
-	if issue.GiteaInstanceID == nil {
-		return nil, nil, fmt.Errorf("issue not linked to a Gitea instance")
-	}
-
-	repos, err := s.gtRepo.ListReposByWorkspace(ctx, issue.WorkspaceID)
-	if err != nil || len(repos) == 0 {
-		return nil, nil, fmt.Errorf("no linked repos found")
-	}
-
+	// The instance is per workspace; resolving it here also tells us whether
+	// Gitea is connected at all. Note we do NOT require issue.GiteaInstanceID:
+	// a brand new Kuayle issue has not been pushed to Gitea yet.
 	inst, err := s.gtRepo.GetInstanceByWorkspace(ctx, issue.WorkspaceID)
 	if err != nil || inst == nil {
 		return nil, nil, fmt.Errorf("Gitea not connected")
 	}
 
-	// Return the first active linked repo
-	for _, repo := range repos {
-		if repo.IsActive {
-			return &repo, inst, nil
+	// 1. The repository the issue was created from / last synced with.
+	if issue.GiteaRepoID != nil {
+		if repo, err := s.gtRepo.GetRepoByID(ctx, *issue.GiteaRepoID); err == nil && repo != nil && repo.WorkspaceID == issue.WorkspaceID {
+			return repo, inst, nil
 		}
 	}
-	return &repos[0], inst, nil
+
+	// 2. The repository mapped to the issue's project.
+	if issue.ProjectID != nil {
+		if repo, err := s.gtRepo.GetRepoByProjectID(ctx, issue.WorkspaceID, *issue.ProjectID); err == nil && repo != nil {
+			return repo, inst, nil
+		}
+	}
+
+	// 3. Unambiguous fallback: the workspace has a single linked repo.
+	repos, err := s.gtRepo.ListReposByWorkspace(ctx, issue.WorkspaceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(repos) == 1 {
+		return &repos[0], inst, nil
+	}
+	return nil, nil, fmt.Errorf("cannot resolve the Gitea repository for issue %s: its project has no linked repo", issue.Identifier)
 }
 
 // SyncIssueToGitea creates or updates an issue in Gitea when it is created or
@@ -1161,12 +1219,13 @@ func (s *GiteaService) SyncIssueToGitea(ctx context.Context, issue *domain.Issue
 		return nil // silently skip if Gitea is not connected
 	}
 
-	// Find the linked repo to use
-	repos, err := s.gtRepo.ListReposByWorkspace(ctx, issue.WorkspaceID)
-	if err != nil || len(repos) == 0 {
+	// Send the issue to the repo that belongs to its project (never to an
+	// arbitrary one when several repos are linked).
+	repo, _, err := s.getRepoForIssue(ctx, issue)
+	if err != nil {
+		log.WithError(err).WithField("issue_id", issue.ID).Warn("skipping Gitea sync: repository not resolved")
 		return nil
 	}
-	repo := repos[0]
 	owner := strings.SplitN(repo.FullName, "/", 2)
 	if len(owner) != 2 {
 		return nil
@@ -1200,10 +1259,12 @@ func (s *GiteaService) SyncIssueToGitea(ctx context.Context, issue *domain.Issue
 		return nil
 	}
 
-	// Store the Gitea issue index and instance ID on the Kuayle issue
+	// Store the Gitea issue index, instance and repo the issue lives in.
 	issue.GiteaIssueIndex = &giteaIssue.Index
-	instID := repos[0].InstanceID
+	instID := repo.InstanceID
+	repoID := repo.ID
 	issue.GiteaInstanceID = &instID
+	issue.GiteaRepoID = &repoID
 	if err := s.issueRepo.Update(ctx, issue); err != nil {
 		log.WithError(err).WithField("issue_id", issue.ID).Warn("failed to store Gitea issue index")
 	}
@@ -1226,11 +1287,11 @@ func (s *GiteaService) SyncIssueCloseToGitea(ctx context.Context, issue *domain.
 		return nil
 	}
 
-	repos, err := s.gtRepo.ListReposByWorkspace(ctx, issue.WorkspaceID)
-	if err != nil || len(repos) == 0 {
+	repo, _, err := s.getRepoForIssue(ctx, issue)
+	if err != nil {
+		log.WithError(err).WithField("issue_id", issue.ID).Warn("skipping Gitea close: repository not resolved")
 		return nil
 	}
-	repo := repos[0]
 	owner := strings.SplitN(repo.FullName, "/", 2)
 	if len(owner) != 2 {
 		return nil
@@ -1256,11 +1317,11 @@ func (s *GiteaService) SyncIssueReopenToGitea(ctx context.Context, issue *domain
 		return nil
 	}
 
-	repos, err := s.gtRepo.ListReposByWorkspace(ctx, issue.WorkspaceID)
-	if err != nil || len(repos) == 0 {
+	repo, _, err := s.getRepoForIssue(ctx, issue)
+	if err != nil {
+		log.WithError(err).WithField("issue_id", issue.ID).Warn("skipping Gitea reopen: repository not resolved")
 		return nil
 	}
-	repo := repos[0]
 	owner := strings.SplitN(repo.FullName, "/", 2)
 	if len(owner) != 2 {
 		return nil
@@ -1785,22 +1846,53 @@ func (s *GiteaService) decryptToken(encToken string) (string, error) {
 
 // findOrCreateProjectForRepo returns the workspace project whose name matches
 // the Gitea repository full name, creating it when it does not exist yet.
-func (s *GiteaService) findOrCreateProjectForRepo(ctx context.Context, workspaceID uuid.UUID, fullName string) (*domain.Project, error) {
-	projects, err := s.projectRepo.ListByWorkspace(ctx, workspaceID)
-	if err != nil {
-		return nil, err
+func (s *GiteaService) findOrCreateProjectForRepo(ctx context.Context, workspaceID uuid.UUID, repo *domain.GiteaRepoModel) (*domain.Project, error) {
+	if s.projectRepo == nil {
+		return nil, fmt.Errorf("project repository unavailable")
 	}
-	for i := range projects {
-		if projects[i].Name == fullName {
-			return &projects[i], nil
+
+	// Prefer the project already linked to this repo.
+	if repo.ProjectID != nil {
+		if project, err := s.projectRepo.GetByID(ctx, *repo.ProjectID); err == nil && project != nil {
+			return project, nil
 		}
 	}
 
+	project, err := s.resolveProjectForRepo(ctx, workspaceID, repo.FullName)
+	if err != nil {
+		return nil, err
+	}
+	if repo.ProjectID == nil || *repo.ProjectID != project.ID {
+		repo.ProjectID = &project.ID
+		if err := s.gtRepo.SetRepoProject(ctx, repo.ID, project.ID); err != nil {
+			log.WithError(err).WithField("repo", repo.FullName).Warn("failed to store repo/project link")
+		}
+	}
+	return project, nil
+}
+
+// resolveProjectForRepo returns the Kuayle project that tracks a Gitea repo,
+// reusing a project with the same name (case-insensitive) when it exists and
+// creating it only otherwise. This keeps disconnect/reconnect from creating a
+// second project with the same name.
+func (s *GiteaService) resolveProjectForRepo(ctx context.Context, workspaceID uuid.UUID, fullName string) (*domain.Project, error) {
+	if s.projectRepo == nil {
+		return nil, fmt.Errorf("project repository unavailable")
+	}
+	if existing, err := s.projectRepo.FindByName(ctx, workspaceID, fullName); err != nil {
+		return nil, err
+	} else if existing != nil {
+		return existing, nil
+	}
+
+	desc := fmt.Sprintf("Auto-created from Gitea repo %s", fullName)
 	project := &domain.Project{
 		ID:          uuid.New(),
 		WorkspaceID: workspaceID,
 		Name:        fullName,
+		Description: &desc,
 		Status:      domain.ProjectStatusPlanned,
+		SortOrder:   float64(time.Now().UnixMilli()),
 	}
 	if err := s.projectRepo.Create(ctx, project); err != nil {
 		return nil, err

@@ -48,6 +48,24 @@ func (r *ProjectRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+// FindByName returns the project of a workspace whose name matches
+// (case-insensitive). When several projects share the name it prefers the one
+// with more issues, then the oldest one, so re-linking a repository keeps
+// using the project that already holds work.
+func (r *ProjectRepository) FindByName(ctx context.Context, workspaceID uuid.UUID, name string) (*domain.Project, error) {
+	var project domain.Project
+	err := r.db.GetContext(ctx, &project, `
+		SELECT * FROM projects
+		WHERE workspace_id = $1 AND lower(trim(name)) = lower(trim($2))
+		ORDER BY (SELECT count(*) FROM issues i WHERE i.project_id = projects.id) DESC,
+		         created_at, id
+		LIMIT 1`, workspaceID, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &project, err
+}
+
 func (r *ProjectRepository) IssueStats(ctx context.Context, projectID uuid.UUID) (total int, completed int, cancelled int, err error) {
 	err = r.db.QueryRowContext(ctx,
 		`SELECT COUNT(*), COUNT(*) FILTER (WHERE status = 'done'), COUNT(*) FILTER (WHERE status = 'cancelled') FROM issues WHERE project_id = $1`,

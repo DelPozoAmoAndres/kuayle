@@ -458,7 +458,8 @@ func TestSyncStatusFromGiteaLabels(t *testing.T) {
 	event.Issue.Labels = []giteaWebhookLabel{{Name: "Done"}}
 
 	inst := &domain.GiteaInstance{ID: uuid.New(), WorkspaceID: uuid.New()}
-	require.NoError(t, svc.syncStatusFromGiteaLabels(context.Background(), uuid.New(), inst, event))
+	repo := &domain.GiteaRepoModel{ID: uuid.New(), WorkspaceID: inst.WorkspaceID, FullName: "octo/rocket", IsActive: true}
+	require.NoError(t, svc.syncStatusFromGiteaLabels(context.Background(), uuid.New(), inst, repo, event))
 
 	issue := svc.issueRepo.(*stubLabelIssueRepo).issue
 	if assert.NotNil(t, issue.StatusID) {
@@ -489,6 +490,10 @@ type stubLabelIssueRepo struct {
 
 func (r *stubLabelIssueRepo) GetByGiteaIssueIndex(_ context.Context, _ uuid.UUID, _ uuid.UUID, _ int64) (*domain.Issue, error) {
 	return r.issue, nil
+}
+
+func (r *stubLabelIssueRepo) GetByGiteaInstanceIssueIndex(_ context.Context, _ uuid.UUID, _ uuid.UUID, _ int64) (*domain.Issue, error) {
+	return nil, nil
 }
 
 func (r *stubLabelIssueRepo) Update(_ context.Context, issue *domain.Issue) error {

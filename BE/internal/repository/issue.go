@@ -23,15 +23,15 @@ func NewIssueRepository(db *sqlx.DB) *IssueRepository {
 
 func (r *IssueRepository) Create(ctx context.Context, tx *sqlx.Tx, issue *domain.Issue) error {
 	query := `
-		INSERT INTO issues (id, workspace_id, team_id, project_id, cycle_id, number, identifier_text, title, description, status, status_id, priority, creator_id, assignee_id, parent_id, due_date, sort_order, triaged, gitea_issue_index, gitea_instance_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+		INSERT INTO issues (id, workspace_id, team_id, project_id, cycle_id, number, identifier_text, title, description, status, status_id, priority, creator_id, assignee_id, parent_id, due_date, sort_order, triaged, gitea_issue_index, gitea_instance_id, gitea_repo_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 		RETURNING created_at, updated_at`
 	return tx.QueryRowContext(ctx, query,
 		issue.ID, issue.WorkspaceID, issue.TeamID, issue.ProjectID, issue.CycleID,
 		issue.Number, issue.Identifier, issue.Title, issue.Description,
 		issue.Status, issue.StatusID, issue.Priority, issue.CreatorID, issue.AssigneeID,
 		issue.ParentID, issue.DueDate, issue.SortOrder, issue.Triaged,
-		issue.GiteaIssueIndex, issue.GiteaInstanceID,
+		issue.GiteaIssueIndex, issue.GiteaInstanceID, issue.GiteaRepoID,
 	).Scan(&issue.CreatedAt, &issue.UpdatedAt)
 }
 
@@ -70,10 +70,28 @@ func (r *IssueRepository) GetByIdentifier(ctx context.Context, workspaceID uuid.
 	return &issue, err
 }
 
-func (r *IssueRepository) GetByGiteaIssueIndex(ctx context.Context, workspaceID uuid.UUID, instanceID uuid.UUID, issueIndex int64) (*domain.Issue, error) {
+func (r *IssueRepository) GetByGiteaIssueIndex(ctx context.Context, workspaceID uuid.UUID, giteaRepoID uuid.UUID, issueIndex int64) (*domain.Issue, error) {
 	var issue domain.Issue
 	err := r.db.GetContext(ctx, &issue,
-		`SELECT * FROM issues WHERE workspace_id = $1 AND gitea_instance_id = $2 AND gitea_issue_index = $3`,
+		`SELECT * FROM issues WHERE workspace_id = $1 AND gitea_repo_id = $2 AND gitea_issue_index = $3`,
+		workspaceID, giteaRepoID, issueIndex,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &issue, err
+}
+
+// GetByGiteaInstanceIssueIndex is the legacy lookup (before issues carried
+// their repository). It is only used to adopt issues synced by older versions
+// into the correct repository.
+func (r *IssueRepository) GetByGiteaInstanceIssueIndex(ctx context.Context, workspaceID uuid.UUID, instanceID uuid.UUID, issueIndex int64) (*domain.Issue, error) {
+	var issue domain.Issue
+	err := r.db.GetContext(ctx, &issue,
+		`SELECT * FROM issues
+		 WHERE workspace_id = $1 AND gitea_instance_id = $2 AND gitea_issue_index = $3
+		   AND gitea_repo_id IS NULL
+		 ORDER BY created_at LIMIT 1`,
 		workspaceID, instanceID, issueIndex,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -318,14 +336,15 @@ func (r *IssueRepository) Update(ctx context.Context, issue *domain.Issue) error
 			assignee_id = $5, project_id = $6, cycle_id = $7, parent_id = $8,
 			due_date = $9, sort_order = $10, triaged = $11,
 			status_id = $12, gitea_issue_index = $13, gitea_instance_id = $14,
+			gitea_repo_id = $15,
 			updated_at = NOW()
-		WHERE id = $15
+		WHERE id = $16
 		RETURNING updated_at`
 	return r.db.QueryRowContext(ctx, query,
 		issue.Title, issue.Description, issue.Status, issue.Priority,
 		issue.AssigneeID, issue.ProjectID, issue.CycleID, issue.ParentID,
 		issue.DueDate, issue.SortOrder, issue.Triaged,
-		issue.StatusID, issue.GiteaIssueIndex, issue.GiteaInstanceID,
+		issue.StatusID, issue.GiteaIssueIndex, issue.GiteaInstanceID, issue.GiteaRepoID,
 		issue.ID,
 	).Scan(&issue.UpdatedAt)
 }

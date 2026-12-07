@@ -170,6 +170,10 @@ func (r *testIssueRepo) GetByGiteaIssueIndex(_ context.Context, _ uuid.UUID, _ u
 	return nil, nil
 }
 
+func (r *testIssueRepo) GetByGiteaInstanceIssueIndex(_ context.Context, _ uuid.UUID, _ uuid.UUID, _ int64) (*domain.Issue, error) {
+	return nil, nil
+}
+
 type testHistoryRepo struct{}
 
 func (r *testHistoryRepo) Create(_ context.Context, _, _ uuid.UUID, _ string, _, _ *string) error {

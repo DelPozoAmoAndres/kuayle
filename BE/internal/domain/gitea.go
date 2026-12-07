@@ -18,14 +18,15 @@ type GiteaInstance struct {
 }
 
 type GiteaRepoModel struct {
-	ID            uuid.UUID `json:"id" db:"id"`
-	InstanceID    uuid.UUID `json:"instance_id" db:"instance_id"`
-	WorkspaceID   uuid.UUID `json:"workspace_id" db:"workspace_id"`
-	GiteaRepoID   int64     `json:"gitea_repo_id" db:"gitea_repo_id"`
-	FullName      string    `json:"full_name" db:"full_name"`
-	DefaultBranch string    `json:"default_branch" db:"default_branch"`
-	IsActive      bool      `json:"is_active" db:"is_active"`
-	CreatedAt     time.Time `json:"created_at" db:"created_at"`
+	ID            uuid.UUID  `json:"id" db:"id"`
+	InstanceID    uuid.UUID  `json:"instance_id" db:"instance_id"`
+	WorkspaceID   uuid.UUID  `json:"workspace_id" db:"workspace_id"`
+	GiteaRepoID   int64      `json:"gitea_repo_id" db:"gitea_repo_id"`
+	ProjectID     *uuid.UUID `json:"project_id" db:"project_id"`
+	FullName      string     `json:"full_name" db:"full_name"`
+	DefaultBranch string     `json:"default_branch" db:"default_branch"`
+	IsActive      bool       `json:"is_active" db:"is_active"`
+	CreatedAt     time.Time  `json:"created_at" db:"created_at"`
 }
 
 type GiteaPullRequest struct {

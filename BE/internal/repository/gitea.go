@@ -50,15 +50,43 @@ func (r *GiteaRepository) DeleteInstance(ctx context.Context, workspaceID uuid.U
 // --- Repos ---
 
 func (r *GiteaRepository) CreateRepo(ctx context.Context, repo *domain.GiteaRepoModel) error {
-	query := `INSERT INTO gitea_repos (id, instance_id, workspace_id, gitea_repo_id, full_name, default_branch, is_active)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	query := `INSERT INTO gitea_repos (id, instance_id, workspace_id, gitea_repo_id, project_id, full_name, default_branch, is_active)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (workspace_id, gitea_repo_id) DO UPDATE SET
-			instance_id=EXCLUDED.instance_id,full_name=EXCLUDED.full_name,
+			instance_id=EXCLUDED.instance_id,project_id=COALESCE(EXCLUDED.project_id, gitea_repos.project_id),
+			full_name=EXCLUDED.full_name,
 			default_branch=EXCLUDED.default_branch,is_active=EXCLUDED.is_active
 		RETURNING created_at`
 	return r.db.QueryRowContext(ctx, query,
-		repo.ID, repo.InstanceID, repo.WorkspaceID, repo.GiteaRepoID, repo.FullName, repo.DefaultBranch, repo.IsActive,
+		repo.ID, repo.InstanceID, repo.WorkspaceID, repo.GiteaRepoID, repo.ProjectID, repo.FullName, repo.DefaultBranch, repo.IsActive,
 	).Scan(&repo.CreatedAt)
+}
+
+// SetRepoProject links a repo to the Kuayle project it syncs with.
+func (r *GiteaRepository) SetRepoProject(ctx context.Context, repoID, projectID uuid.UUID) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE gitea_repos SET project_id = $1 WHERE id = $2`, projectID, repoID)
+	return err
+}
+
+func (r *GiteaRepository) GetRepoByID(ctx context.Context, id uuid.UUID) (*domain.GiteaRepoModel, error) {
+	var repo domain.GiteaRepoModel
+	err := r.db.GetContext(ctx, &repo, `SELECT * FROM gitea_repos WHERE id = $1`, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &repo, err
+}
+
+func (r *GiteaRepository) GetRepoByProjectID(ctx context.Context, workspaceID, projectID uuid.UUID) (*domain.GiteaRepoModel, error) {
+	var repo domain.GiteaRepoModel
+	err := r.db.GetContext(ctx, &repo, `SELECT * FROM gitea_repos
+		WHERE workspace_id = $1 AND project_id = $2 AND is_active = true
+		ORDER BY created_at, id LIMIT 1`, workspaceID, projectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &repo, err
 }
 
 func (r *GiteaRepository) ListReposByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]domain.GiteaRepoModel, error) {
@@ -88,6 +116,12 @@ func (r *GiteaRepository) GetRepoByGiteaIDGlobal(ctx context.Context, giteaRepoI
 
 func (r *GiteaRepository) DeleteRepo(ctx context.Context, id uuid.UUID) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM gitea_repos WHERE id = $1`, id)
+	return err
+}
+
+// SetRepoActive enables/disables a linked repo without losing its project link.
+func (r *GiteaRepository) SetRepoActive(ctx context.Context, repoID uuid.UUID, active bool) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE gitea_repos SET is_active = $1 WHERE id = $2`, active, repoID)
 	return err
 }
 

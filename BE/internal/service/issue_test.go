@@ -147,6 +147,14 @@ func (m *mockIssueRepo) GetByGiteaIssueIndex(ctx context.Context, workspaceID uu
 	return args.Get(0).(*domain.Issue), args.Error(1)
 }
 
+func (m *mockIssueRepo) GetByGiteaInstanceIssueIndex(ctx context.Context, workspaceID uuid.UUID, instanceID uuid.UUID, issueIndex int64) (*domain.Issue, error) {
+	args := m.Called(ctx, workspaceID, instanceID, issueIndex)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*domain.Issue), args.Error(1)
+}
+
 type mockNotificationRepo struct {
 	mock.Mock
 }

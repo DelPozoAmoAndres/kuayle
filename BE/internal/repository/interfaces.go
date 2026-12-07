@@ -53,7 +53,8 @@ type IssueRepo interface {
 	NextNumber(ctx context.Context, tx *sqlx.Tx, workspaceID uuid.UUID, prefix string) (int, error)
 	GetByID(ctx context.Context, id uuid.UUID) (*domain.Issue, error)
 	GetByIdentifier(ctx context.Context, workspaceID uuid.UUID, identifier string) (*domain.Issue, error)
-	GetByGiteaIssueIndex(ctx context.Context, workspaceID uuid.UUID, instanceID uuid.UUID, issueIndex int64) (*domain.Issue, error)
+	GetByGiteaIssueIndex(ctx context.Context, workspaceID uuid.UUID, giteaRepoID uuid.UUID, issueIndex int64) (*domain.Issue, error)
+	GetByGiteaInstanceIssueIndex(ctx context.Context, workspaceID uuid.UUID, instanceID uuid.UUID, issueIndex int64) (*domain.Issue, error)
 	List(ctx context.Context, workspaceID uuid.UUID, params dto.IssueFilterParams) ([]domain.Issue, int, error)
 	Update(ctx context.Context, issue *domain.Issue) error
 	UpdateProjectKey(ctx context.Context, tx *sqlx.Tx, issueID uuid.UUID, projectID *uuid.UUID, number int, identifier string) error
@@ -104,6 +105,7 @@ type ProjectRepo interface {
 	Create(ctx context.Context, project *domain.Project) error
 	GetByID(ctx context.Context, id uuid.UUID) (*domain.Project, error)
 	ListByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]domain.Project, error)
+	FindByName(ctx context.Context, workspaceID uuid.UUID, name string) (*domain.Project, error)
 	Update(ctx context.Context, project *domain.Project) error
 	Delete(ctx context.Context, id uuid.UUID) error
 	IssueStats(ctx context.Context, projectID uuid.UUID) (total int, completed int, cancelled int, err error)
@@ -227,6 +229,10 @@ type GiteaRepo interface {
 
 	CreateRepo(ctx context.Context, repo *domain.GiteaRepoModel) error
 	ListReposByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]domain.GiteaRepoModel, error)
+	GetRepoByID(ctx context.Context, id uuid.UUID) (*domain.GiteaRepoModel, error)
+	GetRepoByProjectID(ctx context.Context, workspaceID, projectID uuid.UUID) (*domain.GiteaRepoModel, error)
+	SetRepoProject(ctx context.Context, repoID, projectID uuid.UUID) error
+	SetRepoActive(ctx context.Context, repoID uuid.UUID, active bool) error
 	GetRepoByGiteaID(ctx context.Context, workspaceID uuid.UUID, giteaRepoID int64) (*domain.GiteaRepoModel, error)
 	GetRepoByGiteaIDGlobal(ctx context.Context, giteaRepoID int64) (*domain.GiteaRepoModel, error)
 	DeleteRepo(ctx context.Context, id uuid.UUID) error

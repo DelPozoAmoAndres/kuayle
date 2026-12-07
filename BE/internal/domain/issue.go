@@ -52,6 +52,7 @@ type Issue struct {
 	TriagedAt   *time.Time    `json:"triaged_at" db:"triaged_at"`
 	GiteaIssueIndex  *int64     `json:"gitea_issue_index" db:"gitea_issue_index"`
 	GiteaInstanceID  *uuid.UUID `json:"gitea_instance_id" db:"gitea_instance_id"`
+	GiteaRepoID      *uuid.UUID `json:"gitea_repo_id" db:"gitea_repo_id"`
 	CreatedAt   time.Time     `json:"created_at" db:"created_at"`
 	UpdatedAt   time.Time     `json:"updated_at" db:"updated_at"`
 }
