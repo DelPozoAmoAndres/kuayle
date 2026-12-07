@@ -343,6 +343,8 @@
 	"issue.duplicate": "重复",
 	"issue.enable_notifications": "有变更时通知我",
 	"issue.gitea_token_required": "请先添加您的 Gitea 令牌后再发表评论",
+	"issue.gitea_synced": "已同步",
+	"issue.open_in_gitea": "在 Gitea 中打开",
 	"issue.gitea_token_required_action": "前往个人资料",
 	"issue.history.assignee": "指派人",
 	"issue.history.assignees": "指派人",

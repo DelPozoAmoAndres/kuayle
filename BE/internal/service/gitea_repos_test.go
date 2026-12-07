@@ -203,6 +203,30 @@ func TestGetRepoForIssueUsesTheRepositoryOfItsProject(t *testing.T) {
 	require.Error(t, err, "must not guess between several repositories")
 }
 
+func TestIssueWebURL(t *testing.T) {
+	workspaceID := uuid.New()
+	inst := &domain.GiteaInstance{ID: uuid.New(), WorkspaceID: workspaceID, InstanceURL: "https://gitea.example.lan/"}
+	repo := &domain.GiteaRepoModel{ID: uuid.New(), WorkspaceID: workspaceID, FullName: "acme/app", IsActive: true}
+	projectID := uuid.New()
+	index := int64(42)
+
+	svc := &GiteaService{gtRepo: &stubReposForIssue{
+		inst:      inst,
+		byID:      map[uuid.UUID]*domain.GiteaRepoModel{repo.ID: repo},
+		byProject: map[uuid.UUID]*domain.GiteaRepoModel{projectID: repo},
+		listed:    []domain.GiteaRepoModel{*repo},
+	}}
+
+	issue := &domain.Issue{
+		ID: uuid.New(), WorkspaceID: workspaceID, Identifier: "APP-42",
+		ProjectID: &projectID, GiteaIssueIndex: &index,
+	}
+	require.Equal(t, "https://gitea.example.lan/acme/app/issues/42", svc.IssueWebURL(context.Background(), issue))
+
+	unlinked := &domain.Issue{ID: uuid.New(), WorkspaceID: workspaceID, ProjectID: &projectID}
+	require.Empty(t, svc.IssueWebURL(context.Background(), unlinked), "issues not mirrored to Gitea have no URL")
+}
+
 // --- outgoing sync: the issue is created in ITS repo -----------------------
 
 type stubOutgoingIssueRepo struct {

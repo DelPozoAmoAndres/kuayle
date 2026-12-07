@@ -343,6 +343,8 @@
 	"issue.duplicate": "重複",
 	"issue.enable_notifications": "有變更時通知我",
 	"issue.gitea_token_required": "請先新增您的 Gitea 權杖後再發表留言",
+	"issue.gitea_synced": "已同步",
+	"issue.open_in_gitea": "在 Gitea 中開啟",
 	"issue.gitea_token_required_action": "前往個人資料",
 	"issue.history.assignee": "負責人",
 	"issue.history.assignees": "負責人",

@@ -343,6 +343,8 @@
 	"issue.duplicate": "Duplica",
 	"issue.enable_notifications": "Avvisami delle modifiche",
 	"issue.gitea_token_required": "Aggiungi il tuo token Gitea per poter commentare",
+	"issue.gitea_synced": "Sincronizada",
+	"issue.open_in_gitea": "Apri in Gitea",
 	"issue.gitea_token_required_action": "Vai al profilo",
 	"issue.history.assignee": "assegnatario",
 	"issue.history.assignees": "assegnatari",

@@ -26,6 +26,24 @@ type IssueHandler struct {
 	userRepo    repository.UserRepo
 	statusRepo  repository.StatusRepo
 	projectRepo repository.ProjectRepo
+	giteaSvc    *service.GiteaService
+}
+
+// SetGiteaService injects the Gitea integration after construction (avoids a
+// circular initialization order in main).
+func (h *IssueHandler) SetGiteaService(giteaSvc *service.GiteaService) {
+	h.giteaSvc = giteaSvc
+}
+
+// enrichGiteaIssueURL adds the web URL of the mirrored Gitea issue, so the
+// details panel can link straight to it.
+func (h *IssueHandler) enrichGiteaIssueURL(ctx context.Context, resp *dto.IssueResponse, issue domain.Issue) {
+	if h.giteaSvc == nil || resp.GiteaIssueIndex == nil {
+		return
+	}
+	if url := h.giteaSvc.IssueWebURL(ctx, &issue); url != "" {
+		resp.GiteaIssueURL = &url
+	}
 }
 
 type userBatchRepo interface {
@@ -167,6 +185,7 @@ func (h *IssueHandler) Create(c echo.Context) error {
 
 	resp := toIssueResponse(*issue)
 	h.enrichIssueResponse(c.Request().Context(), &resp, *issue)
+	h.enrichGiteaIssueURL(c.Request().Context(), &resp, *issue)
 	return response.Success(c, http.StatusCreated, resp)
 }
 
@@ -267,6 +286,7 @@ func (h *IssueHandler) Get(c echo.Context) error {
 	resp := toIssueResponse(*issue)
 	h.enrichIssueResponse(c.Request().Context(), &resp, *issue)
 	h.enrichIssueSubscription(c.Request().Context(), &resp, issue.ID, middleware.GetUserID(c))
+	h.enrichGiteaIssueURL(c.Request().Context(), &resp, *issue)
 
 	return response.Success(c, http.StatusOK, resp)
 }
@@ -289,6 +309,7 @@ func (h *IssueHandler) Update(c echo.Context) error {
 	resp := toIssueResponse(*issue)
 	h.enrichIssueResponse(c.Request().Context(), &resp, *issue)
 	h.enrichIssueSubscription(c.Request().Context(), &resp, issue.ID, userID)
+	h.enrichGiteaIssueURL(c.Request().Context(), &resp, *issue)
 	return response.Success(c, http.StatusOK, resp)
 }
 
@@ -906,17 +927,18 @@ func toUserResponse(user domain.User) dto.UserResponse {
 
 func toIssueResponse(issue domain.Issue) dto.IssueResponse {
 	resp := dto.IssueResponse{
-		ID:          issue.ID.String(),
-		Identifier:  issue.Identifier,
-		Title:       sanitize.PlainText(issue.Title),
-		Description: issue.Description,
-		Status:      string(issue.Status),
-		Priority:    int(issue.Priority),
-		CreatorID:   issue.CreatorID.String(),
-		DueDate:     issue.DueDate,
-		SortOrder:   issue.SortOrder,
-		CreatedAt:   issue.CreatedAt,
-		UpdatedAt:   issue.UpdatedAt,
+		ID:              issue.ID.String(),
+		Identifier:      issue.Identifier,
+		Title:           sanitize.PlainText(issue.Title),
+		Description:     issue.Description,
+		Status:          string(issue.Status),
+		Priority:        int(issue.Priority),
+		CreatorID:       issue.CreatorID.String(),
+		DueDate:         issue.DueDate,
+		SortOrder:       issue.SortOrder,
+		GiteaIssueIndex: issue.GiteaIssueIndex,
+		CreatedAt:       issue.CreatedAt,
+		UpdatedAt:       issue.UpdatedAt,
 	}
 	if issue.ProjectID != nil {
 		s := issue.ProjectID.String()

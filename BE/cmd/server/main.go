@@ -182,6 +182,7 @@ func main() {
 	// Wire Gitea sync into IssueService/CommentService and the comment service
 	// into GiteaService (avoids circular init by using setters)
 	issueSvc.SetGiteaService(giteaSvc)
+	issueH.SetGiteaService(giteaSvc)
 	commentSvc.SetGiteaService(giteaSvc)
 	giteaSvc.SetCommentService(commentSvc)
 

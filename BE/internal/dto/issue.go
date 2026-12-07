@@ -77,6 +77,8 @@ type IssueResponse struct {
 	RelationCounts  *IssueRelationCountsResponse  `json:"relation_counts,omitempty"`
 	RelationSummary *IssueRelationSummaryResponse `json:"relation_summary,omitempty"`
 	IsSubscribed    bool                          `json:"is_subscribed"`
+	GiteaIssueIndex *int64                        `json:"gitea_issue_index,omitempty"`
+	GiteaIssueURL   *string                       `json:"gitea_issue_url,omitempty"`
 	CreatedAt       time.Time                     `json:"created_at"`
 	UpdatedAt       time.Time                     `json:"updated_at"`
 }

@@ -31,7 +31,7 @@
 		Copy, Link as LinkIcon, GitBranch, SquareMousePointer,
 		CircleDot, ArrowUpCircle, UserCircle, FolderKanban, Pencil, Layers,
 		Tag, RefreshCw, ArrowUp, MoreHorizontal, Check, Bell,
-		Trash2, CornerDownRight, Ban, ArrowRight
+		Trash2, CornerDownRight, Ban, ArrowRight, ExternalLink
 	} from 'lucide-svelte';
 	import IssueRelations from './IssueRelations.svelte';
 	import SubIssuesList from './SubIssuesList.svelte';
@@ -1326,14 +1326,27 @@
 
 						<!-- Gitea sync row -->
 						{#if issue.gitea_issue_index}
-							<div class="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-[var(--color-bg-hover)] transition-colors">
+							<div class="flex items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-[var(--color-bg-hover)]">
 								<span class="w-20 shrink-0 text-xs text-[var(--color-text-tertiary)]">Gitea</span>
-								<span class="flex items-center gap-1.5 text-sm text-[var(--color-text-secondary)]">
+								<span class="flex min-w-0 items-center gap-1.5 text-sm text-[var(--color-text-secondary)]">
 									<span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-400">
 										<span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
-										Synced
+										{m['issue.gitea_synced']()}
 									</span>
-									<span class="text-xs text-[var(--color-text-tertiary)]">#{issue.gitea_issue_index}</span>
+									{#if issue.gitea_issue_url}
+										<a
+											href={issue.gitea_issue_url}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="inline-flex min-w-0 items-center gap-1 truncate text-xs text-[var(--color-text-tertiary)] underline-offset-2 hover:text-[var(--color-text-primary)] hover:underline"
+											title={m['issue.open_in_gitea']()}
+										>
+											#{issue.gitea_issue_index}
+											<ExternalLink size={11} class="shrink-0" />
+										</a>
+									{:else}
+										<span class="text-xs text-[var(--color-text-tertiary)]">#{issue.gitea_issue_index}</span>
+									{/if}
 								</span>
 							</div>
 						{/if}

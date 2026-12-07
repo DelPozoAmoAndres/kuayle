@@ -686,12 +686,12 @@ func (s *GiteaService) processPushEvent(ctx context.Context, workspaceID uuid.UU
 
 		branchURL := fmt.Sprintf("%s/src/branch/%s", strings.TrimRight(event.Repository.HTMLURL, "/"), branchName)
 		branch := &domain.GiteaBranch{
-			ID:           uuid.New(),
-			WorkspaceID:  workspaceID,
-			IssueID:      issueID,
-			GiteaRepoID:  repo.ID,
-			Name:         branchName,
-			HTMLURL:      &branchURL,
+			ID:          uuid.New(),
+			WorkspaceID: workspaceID,
+			IssueID:     issueID,
+			GiteaRepoID: repo.ID,
+			Name:        branchName,
+			HTMLURL:     &branchURL,
 		}
 
 		if err := s.gtRepo.UpsertBranch(ctx, branch); err != nil {
@@ -723,15 +723,15 @@ func (s *GiteaService) processPushEvent(ctx context.Context, workspaceID uuid.UU
 
 		username := c.Author.Username
 		commit := &domain.GiteaCommit{
-			ID:           uuid.New(),
-			WorkspaceID:  workspaceID,
-			IssueID:      issueID,
-			GiteaRepoID:  repo.ID,
-			SHA:          c.ID,
-			Message:      c.Message,
-			AuthorLogin:  &username,
-			HTMLURL:      c.URL,
-			CommittedAt:  committedAt,
+			ID:          uuid.New(),
+			WorkspaceID: workspaceID,
+			IssueID:     issueID,
+			GiteaRepoID: repo.ID,
+			SHA:         c.ID,
+			Message:     c.Message,
+			AuthorLogin: &username,
+			HTMLURL:     c.URL,
+			CommittedAt: committedAt,
 		}
 
 		if err := s.gtRepo.UpsertCommit(ctx, commit); err != nil {
@@ -758,13 +758,13 @@ func (s *GiteaService) processPushEvent(ctx context.Context, workspaceID uuid.UU
 
 // giteaWebhookIssue mirrors the Gitea issues webhook payload.
 type giteaWebhookIssue struct {
-	Action  string `json:"action"`
-	Issue   struct {
-		ID     int64  `json:"id"`
-		Number int64  `json:"number"`
-		Title  string `json:"title"`
-		Body   string `json:"body"`
-		State  string `json:"state"`
+	Action string `json:"action"`
+	Issue  struct {
+		ID     int64               `json:"id"`
+		Number int64               `json:"number"`
+		Title  string              `json:"title"`
+		Body   string              `json:"body"`
+		State  string              `json:"state"`
 		Labels []giteaWebhookLabel `json:"labels"`
 	} `json:"issue"`
 	Repository struct {
@@ -829,6 +829,24 @@ func (s *GiteaService) processIssuesEvent(ctx context.Context, workspaceID uuid.
 // findIssueForGiteaEvent resolves the local issue a webhook refers to. Issues
 // are scoped by repository because Gitea numbers them per repo; rows synced
 // before issues carried their repo are adopted the first time they are seen.
+// IssueWebURL returns the web URL of the mirrored Gitea issue, if the issue is
+// linked to Gitea and its repository can be resolved.
+func (s *GiteaService) IssueWebURL(ctx context.Context, issue *domain.Issue) string {
+	if issue == nil || issue.GiteaIssueIndex == nil {
+		return ""
+	}
+	repo, inst, err := s.getRepoForIssue(ctx, issue)
+	if err != nil || repo == nil || inst == nil {
+		return ""
+	}
+	base := strings.TrimRight(inst.InstanceURL, "/")
+	if base == "" {
+		return ""
+	}
+	fullName := strings.TrimSuffix(repo.FullName, ".git")
+	return fmt.Sprintf("%s/%s/issues/%d", base, fullName, *issue.GiteaIssueIndex)
+}
+
 func (s *GiteaService) findIssueForGiteaEvent(ctx context.Context, workspaceID uuid.UUID, inst *domain.GiteaInstance, repo *domain.GiteaRepoModel, index int64) *domain.Issue {
 	if repo != nil {
 		if issue, err := s.issueRepo.GetByGiteaIssueIndex(ctx, workspaceID, repo.ID, index); err == nil && issue != nil {
@@ -1057,9 +1075,9 @@ func (s *GiteaService) syncIssueFromGiteaReopen(ctx context.Context, workspaceID
 type giteaWebhookIssueComment struct {
 	Action  string `json:"action"`
 	Comment struct {
-		ID     int64  `json:"id"`
-		Body   string `json:"body"`
-		User   struct {
+		ID   int64  `json:"id"`
+		Body string `json:"body"`
+		User struct {
 			Login     string `json:"login"`
 			AvatarURL string `json:"avatar_url"`
 		} `json:"user"`
@@ -1130,12 +1148,12 @@ func (s *GiteaService) processIssueCommentEvent(ctx context.Context, workspaceID
 		giteaCommentID := event.Comment.ID
 
 		comment := &domain.Comment{
-			ID:              uuid.New(),
-			IssueID:         issue.ID,
-			UserID:          userID,
-			AuthorLogin:     &login,
-			GiteaCommentID:  &giteaCommentID,
-			Body:            event.Comment.Body,
+			ID:             uuid.New(),
+			IssueID:        issue.ID,
+			UserID:         userID,
+			AuthorLogin:    &login,
+			GiteaCommentID: &giteaCommentID,
+			Body:           event.Comment.Body,
 		}
 		if avatarURL != "" {
 			comment.AuthorAvatarURL = &avatarURL

@@ -343,6 +343,8 @@
 	"issue.duplicate": "Duplicate",
 	"issue.enable_notifications": "Notify me about changes",
 	"issue.gitea_token_required": "Add your Gitea token in order to comment",
+	"issue.gitea_synced": "Synced",
+	"issue.open_in_gitea": "Open in Gitea",
 	"issue.gitea_token_required_action": "Go to profile",
 	"issue.history.assignee": "assignee",
 	"issue.history.assignees": "assignees",
