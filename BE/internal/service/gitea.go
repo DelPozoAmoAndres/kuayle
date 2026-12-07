@@ -169,6 +169,7 @@ func (s *GiteaService) Connect(ctx context.Context, workspaceID, userID uuid.UUI
 		{"branch_created", "in_progress"},
 		{"pr_opened", "in_review"},
 		{"pr_merged", "done"},
+		{"pr_closed", "cancelled"},
 	}
 	for _, d := range defaults {
 		t := &domain.GiteaAutoTransition{
@@ -576,6 +577,13 @@ func (s *GiteaService) processPullRequestEvent(ctx context.Context, workspaceID 
 		event.PullRequest.Title,
 		event.PullRequest.Body,
 	)
+	// A PR may reference more than one issue (branch name, title, body): every
+	// linked issue follows the PR outcome.
+	linkedIssues := s.resolveIssuesFromRef(ctx, workspaceID,
+		event.PullRequest.Head.Ref,
+		event.PullRequest.Title,
+		event.PullRequest.Body,
+	)
 
 	var issueID *uuid.UUID
 	if issue != nil {
@@ -611,11 +619,16 @@ func (s *GiteaService) processPullRequestEvent(ctx context.Context, workspaceID 
 	}
 
 	if issue != nil {
-		switch {
-		case event.Action == "opened" || event.Action == "ready_for_review":
-			s.applyAutoTransition(ctx, workspaceID, "pr_opened", issue)
-		case event.PullRequest.Merged:
-			s.applyAutoTransition(ctx, workspaceID, "pr_merged", issue)
+		for _, linked := range linkedIssues {
+			switch {
+			case event.Action == "opened" || event.Action == "ready_for_review":
+				s.applyAutoTransition(ctx, workspaceID, "pr_opened", linked)
+			case event.PullRequest.Merged:
+				s.applyAutoTransition(ctx, workspaceID, "pr_merged", linked)
+			case event.Action == "closed":
+				// Closed without merging: the work is not landing.
+				s.applyAutoTransition(ctx, workspaceID, "pr_closed", linked)
+			}
 		}
 
 		s.broadcastRealtimeEvent(workspaceID, realtime.Event{
@@ -1559,7 +1572,18 @@ func (s *GiteaService) SyncCommentDeleteToGitea(ctx context.Context, issue *doma
 // --- Issue Linking ---
 
 func (s *GiteaService) resolveIssueFromRef(ctx context.Context, workspaceID uuid.UUID, texts ...string) *domain.Issue {
+	issues := s.resolveIssuesFromRef(ctx, workspaceID, texts...)
+	if len(issues) == 0 {
+		return nil
+	}
+	return issues[0]
+}
+
+// resolveIssuesFromRef returns every issue referenced by identifier in the
+// given texts (branch name, PR title, PR body), without duplicates.
+func (s *GiteaService) resolveIssuesFromRef(ctx context.Context, workspaceID uuid.UUID, texts ...string) []*domain.Issue {
 	seen := make(map[string]bool)
+	var issues []*domain.Issue
 	for _, text := range texts {
 		matches := issueIdentifierRegex.FindAllString(text, -1)
 		for _, m := range matches {
@@ -1569,11 +1593,11 @@ func (s *GiteaService) resolveIssueFromRef(ctx context.Context, workspaceID uuid
 			seen[m] = true
 			issue, err := s.issueRepo.GetByIdentifier(ctx, workspaceID, strings.ToUpper(m))
 			if err == nil && issue != nil {
-				return issue
+				issues = append(issues, issue)
 			}
 		}
 	}
-	return nil
+	return issues
 }
 
 // --- Auto-Transitions ---
